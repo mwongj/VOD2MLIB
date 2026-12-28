@@ -167,6 +167,7 @@ def cleanup(rec, action):
                         if dry_run and outcome in ('candidate', 'missing'):
                             rec.filter_preview_removals[row['path']] = json.loads(row['nfos'])
                         rec.report[outcome] += 1
+                        rec.note_removed(row, outcome)
                         counter = {'candidate': 'filter_candidates', 'deleted': 'filter_deleted',
                                    'preserved': 'filter_preserved', 'missing': 'filter_missing'}[outcome]
                         rec.report[counter] += 1

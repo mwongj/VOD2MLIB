@@ -1,6 +1,6 @@
 {
   "name": "VOD to Media Library",
-  "version": "1.21.3",
+  "version": "1.21.4",
   "description": "VOD → media library bridge. Generates .strm + NFO files from Dispatcharr's VOD catalogue, with optional cron-driven auto-rescan that picks up newly-added episodes.",
   "author": "R3XCHRIS",
   "license": "MIT",
@@ -453,7 +453,7 @@
           "label": "STRMs and unedited generated NFOs"
         }
       ],
-      "help_text": "For Emby/source-removal and explicit root cleanup, STRMs only preserves NFO metadata. Filters and enabled Emby ownership cleanup independently archive excluded NFO-only folders outside the library. STRMs and unedited generated NFOs also removes NFOs whose recorded generated hashes still match. Edited or unverified files, artwork and subtitles are preserved. Applies to automatic, selective and Movies/Series cleanup actions."
+      "help_text": "For Emby/source-removal and explicit root cleanup, STRMs only preserves NFO metadata. Filters and enabled Emby ownership cleanup independently archive excluded NFO-only folders outside the library. STRMs and unedited generated NFOs also removes NFOs whose recorded generated hashes still match, and moves a removed movie's folder to the archive outside the library when only NFOs and artwork remain. Other edited or unverified files and subtitles are preserved. NFO removal also applies to Movies/Series cleanup actions."
     },
     {
       "id": "action_timeout_minutes",

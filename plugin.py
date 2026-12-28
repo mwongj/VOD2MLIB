@@ -41,7 +41,7 @@ class Plugin:
     """Generate .strm files for VOD movies from Dispatcharr."""
 
     name = "VOD to Media Library"
-    version = "1.21.3"
+    version = "1.21.4"
     help_url = "https://github.com/R3XCHRIS/VOD2MLIB#readme"
     description = (
         "Convert Dispatcharr VODs into media-server-friendly .strm files, with "
@@ -441,8 +441,9 @@ class Plugin:
       'options': [{'value': 'strm', 'label': 'STRMs only'},
                   {'value': 'strm_nfo', 'label': 'STRMs and unedited generated NFOs'}],
       'help_text': 'For Emby/source-removal and explicit root cleanup, STRMs only preserves NFO metadata. Filters and enabled Emby ownership cleanup independently archive excluded NFO-only folders outside the library. STRMs and unedited generated NFOs also removes NFOs '
-                   'whose recorded generated hashes still match. Edited or unverified files, artwork and '
-                   'subtitles are preserved. Applies to automatic, selective and Movies/Series cleanup actions.'}]
+                   'whose recorded generated hashes still match, and moves a removed movie\'s folder to the archive outside '
+                   'the library when only NFOs and artwork remain. Other edited or unverified files and subtitles '
+                   'are preserved. NFO removal also applies to Movies/Series cleanup actions.'}]
 
     fields.append({'id': 'action_timeout_minutes', 'label': 'Maximum action runtime (minutes)',
                    'type': 'select', 'default': '30',
@@ -596,6 +597,8 @@ class Plugin:
                             result = self._run_action(action, params, context)
                     with reconciliation.measure("inventory_drain"):
                         reconciliation.drain()
+                    if result.get('status') != 'error':
+                        reconciliation.archive_leftovers(action)
                     result['reconciliation'] = reconciliation.report
                     result['message'] += f"; enrichment requests {reconciliation.report.get('enrichment', {}).get('requests', 0)}, deferred {reconciliation.report.get('enrichment', {}).get('deferred', 0)}"
                     result['message'] += f"; excluded {reconciliation.report['excluded']}, deleted {reconciliation.report['deleted']} ({reconciliation.report['filter_deleted']} by filters), cleanup errors {reconciliation.report['errors']}"
@@ -608,6 +611,10 @@ class Plugin:
                         result['message'] += f"; ownership NFO-only archive candidates {reconciliation.report['ownership_nfo_folders_candidates']} folders ({reconciliation.report['ownership_nfo_candidates']} NFOs)"
                     elif reconciliation.report['ownership_nfo_folders_archived']:
                         result['message'] += f"; archived {reconciliation.report['ownership_nfo_folders_archived']} owned NFO-only folders ({reconciliation.report['ownership_nfo_archived']} NFOs) to {reconciliation.report['ownership_nfo_archive_root']}"
+                    if action == 'preview_cleanup':
+                        result['message'] += f"; leftover movie folder archive candidates {reconciliation.report['leftover_nfo_folders_candidates']}"
+                    elif reconciliation.report['leftover_nfo_folders_archived']:
+                        result['message'] += f"; archived {reconciliation.report['leftover_nfo_folders_archived']} leftover movie folders to {reconciliation.report['leftover_nfo_archive_root']}"
                     if reconciliation.report['warnings']:
                         result['message'] += "; WARNING: " + "; ".join(reconciliation.report['warnings'])
                     return result

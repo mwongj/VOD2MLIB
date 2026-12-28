@@ -342,3 +342,86 @@ def test_failed_native_ownership_lookup_preserves_tracked_strms(library, monkeyp
     assert result['reconciliation']['ownership_nfo_folders_archived'] == 0
     assert list(Path(library.settings['root_folder']).rglob('*.strm'))
     assert any('server cleanup disabled' in warning for warning in result['reconciliation']['warnings'])
+
+
+LEFTOVER = {'media_library_enabled': True, 'deletion_scope': 'strm_nfo'}
+
+
+def movie_with_artwork(library, nfo=b'server metadata'):
+    obj = media(1)
+    library.rows['movies'].append(relation(obj))
+    library.run(generate_nfo=False)
+    strm = next(Path(library.settings['root_folder']).rglob('*.strm'))
+    # Jellyfin/Emby save these beside the STRM; the plugin has no hash for them.
+    (strm.parent / 'movie.nfo').write_bytes(nfo)
+    (strm.parent / 'folder.JPG').write_bytes(b'poster')
+    return obj, strm.parent
+
+
+@pytest.mark.parametrize('reason', ['ownership', 'source', 'filter'])
+def test_removed_movie_archives_unhashed_nfo_and_artwork(library, reason):
+    obj, folder = movie_with_artwork(library)
+    updates = {'deletion_scope': 'strm_nfo'}
+    if reason == 'ownership':
+        library.state['snapshot'] = Snapshot([owned(obj)])
+        updates['media_library_enabled'] = True
+    elif reason == 'source':
+        library.rows['movies'].clear()
+        updates['m3u_cleanup_enabled'] = True
+    else:
+        updates['movie_earliest_year'] = '2100'
+    result = library.run('rescan_all', **updates)
+    assert result['status'] == 'ok' and not folder.exists()
+    report = result['reconciliation']
+    assert report['leftover_nfo_folders_archived'] == 1 and report['leftover_nfo_errors'] == 0
+    assert {p.name: p.read_bytes() for p in archived(library).rglob('*') if p.is_file()
+            and p.name != 'manifest.jsonl'} == {'movie.nfo': b'server metadata', 'folder.JPG': b'poster'}
+    assert 'archived 1 leftover movie folders' in result['message']
+
+
+def test_leftover_archive_requires_nfo_deletion_scope(library):
+    obj, folder = movie_with_artwork(library)
+    library.state['snapshot'] = Snapshot([owned(obj)])
+    result = library.run(**{**LEFTOVER, 'deletion_scope': 'strm'})
+    assert result['reconciliation']['deleted'] == 1
+    assert (folder / 'folder.JPG').exists() and not archived(library).exists()
+
+
+@pytest.mark.parametrize('extra', ['other.strm', 'movie.srt', 'extras/clip.jpg'])
+def test_leftover_archive_preserves_folder_with_anything_else(library, extra):
+    obj, folder = movie_with_artwork(library)
+    (folder / extra).parent.mkdir(exist_ok=True)
+    (folder / extra).write_bytes(b'keep')
+    library.state['snapshot'] = Snapshot([owned(obj)])
+    result = library.run(**LEFTOVER)
+    assert result['reconciliation']['deleted'] == 1
+    assert (folder / extra).exists() and (folder / 'folder.JPG').exists()
+    assert result['reconciliation']['leftover_nfo_folders_archived'] == 0
+
+
+def test_replaced_source_keeps_folder_and_artwork(library):
+    obj, folder = movie_with_artwork(library)
+    library.rows['movies'][:] = [relation(obj, stream='replacement')]
+    result = library.run('rescan_all', deletion_scope='strm_nfo', m3u_cleanup_enabled=True)
+    assert result['reconciliation']['deleted'] == 1
+    assert list(folder.glob('*.strm')) and (folder / 'folder.JPG').exists()
+    assert result['reconciliation']['leftover_nfo_folders_archived'] == 0
+
+
+def test_leftover_preview_is_read_only(library):
+    obj, folder = movie_with_artwork(library)
+    library.state['snapshot'] = Snapshot([owned(obj)])
+    before = {p: p.read_bytes() for p in folder.iterdir()}
+    preview = library.run('preview_cleanup', **LEFTOVER)
+    assert preview['reconciliation']['leftover_nfo_folders_candidates'] == 1
+    assert {p: p.read_bytes() for p in folder.iterdir()} == before and not archived(library).exists()
+
+
+def test_leftover_cross_device_archive_copies_before_removal(library, monkeypatch):
+    import orphan_nfo
+    obj, folder = movie_with_artwork(library)
+    library.state['snapshot'] = Snapshot([owned(obj)])
+    monkeypatch.setattr(orphan_nfo.os, 'rename', lambda *_: (_ for _ in ()).throw(OSError(errno.EXDEV, 'cross-device')))
+    result = library.run(**LEFTOVER)
+    assert result['reconciliation']['leftover_nfo_folders_archived'] == 1 and not folder.exists()
+    assert len([p for p in archived(library).rglob('*') if p.suffix.lower() in ('.nfo', '.jpg')]) == 2
