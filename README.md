@@ -6,7 +6,7 @@
 
 <p align="center">Generate <code>.strm</code> files and optional NFO metadata from Dispatcharr's stored VOD catalogue for a media server that supports stream-link files.</p>
 
-<p align="center"><i>Stable v1.21.3 · plugin identifier <code>vod2mlib</code></i></p>
+<p align="center"><i>Stable v1.21.4 · plugin identifier <code>vod2mlib</code></i></p>
 
 The plugin supports native category eligibility, optional Emby ownership checks, safe managed-file cleanup, persistent inventory and incremental generation, independent movie/series filters, timing telemetry, and scheduling controlled entirely through Settings → Save.
 
@@ -193,7 +193,7 @@ Optional integration supports **one Emby server** and is disabled by default. Je
 | Existing duplicate cleanup | Every generation | Alternatively full rescans only or disabled. Ownership exclusions still apply when deletion is disabled. |
 | Clean up M3U removals | Off | Remove verified output whose provider/account sources are absent from Dispatcharr. |
 | M3U cleanup timing | Full rescans | Alternatively manual selective cleanup only. |
-| Deletion scope | STRMs only | Optionally remove unedited generated NFOs for ownership/source cleanup. |
+| Deletion scope | STRMs only | Optionally remove unedited generated NFOs for ownership/source cleanup, and archive movie folders left with only NFOs/artwork. |
 
 Library names match exactly, case-insensitively, and are resolved each run; duplicate names require an ID. There is no all-libraries selection. Empty, missing, and ambiguous selections stop the action even under Continue with warning. Select real-media libraries; leave generated VOD/STRM libraries out of the check. STRM-only, remote, and virtual entries do not establish real ownership.
 
@@ -203,7 +203,7 @@ Automatic duplicate cleanup checks managed output before generation, independent
 
 M3U cleanup uses account/provider stream identities, not UUIDs alone, and checks the complete **unfiltered** Dispatcharr database catalogue, including inactive accounts and disabled categories. Confirmed absence can delete output on the first successful complete check; there is no grace period. Failed/incomplete database checks disable source-removal deletion for that run. Dispatcharr must refresh its own catalogue before newly removed upstream items can be detected.
 
-Removal verifies the recorded STRM URL text and path containment. Edited STRMs, symlinks, files outside configured roots, ambiguous/unrecognized legacy files, artwork, subtitles, and unrelated files remain protected. Optional NFO deletion requires matching recorded generated hashes. Legacy/edited NFOs are never deleted on that basis; filters can instead archive a confirmed rejected NFO-only title folder as described above. Shared `tvshow.nfo` survives while protected episode STRMs remain. Empty directories may be pruned; roots remain. Media files themselves are never hashed.
+Removal verifies the recorded STRM URL text and path containment. Edited STRMs, symlinks, files outside configured roots, ambiguous/unrecognized legacy files, artwork, subtitles, and unrelated files remain protected. Optional NFO deletion requires matching recorded generated hashes. Legacy/edited NFOs are never deleted on that basis; filters can instead archive a confirmed rejected NFO-only title folder as described above, and the wider deletion scope archives movie folders left with only NFOs and artwork (see telemetry notes below). Shared `tvshow.nfo` survives while protected episode STRMs remain. Empty directories may be pruned; roots remain. Media files themselves are never hashed.
 
 ### Scheduling
 
@@ -239,6 +239,8 @@ Measurements include wall/CPU seconds, item/batch counts, and phases for Emby, d
 `filter_nfo_metadata_read` measures native identity/filter projections for legacy folders; `filter_nfo_archive` measures folder inspection and archiving. `filter_nfo_folders_*`, `filter_nfo_candidates`, `filter_nfo_archived`, and `filter_nfo_errors` distinguish archived metadata from deleted STRMs/NFOs.
 
 `ownership_nfo_metadata_read`, `ownership_nfo_archive` and corresponding `ownership_nfo_*` counters report Emby-excluded NFO-only metadata separately. Preview accounts for the configured STRM/NFO deletion scope and never counts the same folder twice when both filters and ownership exclude it.
+
+With **Deletion scope** set to **STRMs and unedited generated NFOs**, a movie folder whose STRM was removed by filters, source removal or ownership cleanup is moved to `/data/vod2mlib/filtered-nfo` when only NFOs and artwork (`.jpg`, `.jpeg`, `.png`, `.svg`, `.webp`) remain. This includes edited NFOs, NFOs without a recorded hash, and files saved by a media server: they are kept in the archive, not deleted. Media servers otherwise index these unplayable folders on every scan. The step runs after generation, so a movie that only changed source keeps its folder. Folders with a STRM, subtitles, subfolders, symlinks or any other file stay in place. Series folders, the explicit **Cleanup Movies** action, and folders left by earlier versions are not covered. `leftover_nfo_*` counters report it; their file counts include artwork. Preview does not run generation, so it can count a folder that a real run would refill.
 
 ## Inventory, incremental generation, and performance
 
@@ -302,6 +304,7 @@ The bundled logo is reproducible: replace `tools/source_logo.png` and run `pytho
 
 | Version | Changes |
 | --- | --- |
+| 1.21.4 | Archive movie folders left with only NFOs and artwork after their STRM is removed, so media servers stop indexing them. |
 | 1.21.3 | Halve provider requests when fetching missing series episode lists: reuse the Xtream login across fetches instead of authenticating once per series |
 | 1.21.2 | Fix full rescans slowing to a crawl on large libraries: the per-episode inventory lookup scanned every tracked series file (about 44 ms each) and now starts from the indexed source (about 0.6 ms) |
 | 1.21.1 | Isolate test/live output roots and cleanup; advance repeated series batches past unchanged or cached-empty entries while bounding provider fetches. |

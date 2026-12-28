@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.21.4 - Archive leftover movie folders (2026-12-28)
+
+- With **Deletion scope** set to STRMs and unedited generated NFOs, move a movie folder out of the library when its STRM is removed and only NFOs and artwork remain. NFOs without a recorded hash and artwork saved by Jellyfin/Emby previously kept the folder in place; media servers then indexed thousands of unplayable folders on every scan. Files are archived with a manifest, not deleted. The step runs after generation, so a movie that only changed source keeps its folder and artwork. STRMs only is unchanged, and folders left by earlier versions are not touched.
+
 ## v1.21.3 - Reuse the provider login for paced fetches (2026-11-02)
 
 - Fetching a series' episode list built a new Xtream client each time, which logged in again before every `get_series_info` call: two paced requests per series. Reuse the login result per account credentials so each fetch is one request, roughly doubling the rate of large first-time syncs at the same request spacing. Every call still carries the credentials, and the cached login is dropped after any failure. Covered by a regression test.

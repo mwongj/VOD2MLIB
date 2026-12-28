@@ -20,7 +20,7 @@ try:
     from .inventory import BATCH_SIZE, LOOKUP_BATCH_SIZE, InventoryStore, contained, strm_contents
     from .generation_cache import movie_candidates, signature
     from .filter_cleanup import cleanup as cleanup_filters, applies as filters_apply, FilterCleanupError
-    from .orphan_nfo import plan as nfo_plan, archive as archive_nfos
+    from .orphan_nfo import plan as nfo_plan, archive as archive_nfos, archive_leftovers
     from .media_library import (
         Identity,
         LibrarySelectionError,
@@ -31,7 +31,7 @@ except ImportError:
     from inventory import BATCH_SIZE, LOOKUP_BATCH_SIZE, InventoryStore, contained, strm_contents
     from generation_cache import movie_candidates, signature
     from filter_cleanup import cleanup as cleanup_filters, applies as filters_apply, FilterCleanupError
-    from orphan_nfo import plan as nfo_plan, archive as archive_nfos
+    from orphan_nfo import plan as nfo_plan, archive as archive_nfos, archive_leftovers
     from media_library import (
         Identity,
         LibrarySelectionError,
@@ -130,11 +130,20 @@ class Reconciliation:
             "ownership_nfo_candidates": 0,
             "ownership_nfo_archived": 0,
             "ownership_nfo_errors": 0,
+            "leftover_nfo_folders_checked": 0,
+            "leftover_nfo_folders_candidates": 0,
+            "leftover_nfo_folders_archived": 0,
+            "leftover_nfo_folders_preserved": 0,
+            "leftover_nfo_candidates": 0,
+            "leftover_nfo_archived": 0,
+            "leftover_nfo_errors": 0,
             "episodes_evaluated": 0,
             "source_presence_requested": 0,
             "source_presence_found": 0,
             "source_presence_queries": 0,
         }
+        # Movie folders whose STRM this action removed (or would, in preview).
+        self.removed_movie_folders = set()
         self.roots = [
             settings.get("root_folder", "/VODS/Movies"),
             settings.get("series_root_folder", "/VODS/Series"),
@@ -782,6 +791,7 @@ class Reconciliation:
                                 json.loads(row['nfos']) if self.settings.get('deletion_scope', 'strm') == 'strm_nfo'
                                 else {})
                         self.report[outcome] += 1
+                        self.note_removed(row, outcome)
                         self.logger.info(
                             "%s: %s (%s)",
                             outcome,
@@ -797,6 +807,15 @@ class Reconciliation:
             self.progress(
                 f"Reconciling output: {self.report['cleanup_checked']:,} checked, "
                 f"{self.report['deleted']:,} removed; {self.report['errors']:,} errors")
+
+    def note_removed(self, row, outcome):
+        if row["kind"] == "movie" and outcome in ("candidate", "deleted", "missing"):
+            self.removed_movie_folders.add(str(Path(row["path"]).parent))
+
+    def archive_leftovers(self, action):
+        """Run after generation, so a replaced STRM keeps its folder and artwork."""
+        if self.removed_movie_folders and self.settings.get("deletion_scope", "strm") == "strm_nfo":
+            archive_leftovers(self, self.removed_movie_folders, action == "preview_cleanup")
 
     def owns(self, obj, kind, position=None):
         owned = self.snapshot is not None and self.snapshot.owns(

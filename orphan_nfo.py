@@ -22,6 +22,11 @@ except ImportError:
     from media_library import Identity
 
 
+# Metadata and artwork that media servers and this plugin write beside a movie.
+NFO_ONLY = frozenset(('.nfo',))
+LEFTOVER_SUFFIXES = NFO_ONLY | {'.jpg', '.jpeg', '.png', '.svg', '.webp'}
+
+
 def plan(rec, kinds, rules=None):
     from apps.vod.models import M3UMovieRelation, M3USeriesRelation
 
@@ -84,8 +89,8 @@ def plan(rec, kinds, rules=None):
             if kind in kinds and folder not in passing]
 
 
-def snapshot(folder, ignored=()):
-    """Only regular NFO files and real directories may be archived."""
+def snapshot(folder, ignored=(), suffixes=NFO_ONLY):
+    """Only regular files with allowed suffixes and real directories may be archived."""
     files = {}
     pending = [folder]
     while pending:
@@ -98,7 +103,7 @@ def snapshot(folder, ignored=()):
                     continue
                 if stat.S_ISDIR(info.st_mode):
                     pending.append(path)
-                elif stat.S_ISREG(info.st_mode) and path.suffix.lower() == '.nfo':
+                elif stat.S_ISREG(info.st_mode) and path.suffix.lower() in suffixes:
                     files[str(path.relative_to(folder))] = (
                         info.st_ino, info.st_size, info.st_mtime_ns)
                 else:
@@ -108,9 +113,9 @@ def snapshot(folder, ignored=()):
     return files
 
 
-def move(folder, target, before):
+def move(folder, target, before, suffixes=NFO_ONLY):
     """Rename when possible; verified copies precede cross-device removal."""
-    if snapshot(folder) != before:
+    if snapshot(folder, suffixes=suffixes) != before:
         raise ValueError('metadata changed during archive preparation')
     try:
         os.rename(folder, target)
@@ -119,7 +124,7 @@ def move(folder, target, before):
             raise
     else:
         try:
-            if snapshot(target) != before:
+            if snapshot(target, suffixes=suffixes) != before:
                 raise ValueError('folder changed during rename; archive cancelled')
         except (ValueError, OSError):
             os.rename(target, folder)
@@ -127,8 +132,8 @@ def move(folder, target, before):
         return
     # An interrupted copy leaves metadata in the library; backups are outside it.
     shutil.copytree(folder, target, symlinks=True)
-    copied = snapshot(target)
-    if copied.keys() != before.keys() or snapshot(folder) != before:
+    copied = snapshot(target, suffixes=suffixes)
+    if copied.keys() != before.keys() or snapshot(folder, suffixes=suffixes) != before:
         raise ValueError('metadata changed during archive copy; originals retained')
     hashes = {name: file_hash(target / name) for name in before}
     if any(file_hash(folder / name) != digest for name, digest in hashes.items()):
@@ -146,14 +151,36 @@ def move(folder, target, before):
         Path(parent).rmdir()  # Never recursively delete newly appeared files.
 
 
+def archive_leftovers(rec, folders, dry_run=False):
+    """Archive movie folders whose STRM this action removed and did not replace.
+
+    Media servers save NFOs and artwork beside a movie. Without its STRM such a
+    folder plays nothing, yet servers still index it on every library scan.
+    """
+    root = rec.roots[0]
+    candidates = []
+    for name in sorted(folders):
+        try:
+            # A subfolder means this is a category or custom layout, not one title.
+            with os.scandir(name) as entries:
+                if any(entry.is_dir(follow_symlinks=False) for entry in entries):
+                    continue
+        except OSError:
+            continue  # Already pruned or unreadable: nothing to archive.
+        candidates.append(('movie', root, name, []))
+    if candidates:
+        archive(rec, candidates, dry_run, prefix='leftover')
+
+
 def archive(rec, candidates, dry_run=False, prefix='filter'):
-    if prefix not in ('filter', 'ownership'):
+    if prefix not in ('filter', 'ownership', 'leftover'):
         raise ValueError('Invalid NFO cleanup policy')
+    suffixes = LEFTOVER_SUFFIXES if prefix == 'leftover' else NFO_ONLY
     archive_root = Path(rec.store.db_path).parent / 'filtered-nfo'
     run = archive_root / uuid.uuid4().hex
     manifest = None
     removals = dict(getattr(rec, 'filter_preview_removals', {})) if dry_run else {}
-    if dry_run and prefix == 'ownership':
+    if dry_run and prefix != 'filter':
         removals.update(getattr(rec, 'cleanup_preview_removals', {}))
     ignored = set(removals)
     shared = set()
@@ -193,7 +220,7 @@ def archive(rec, candidates, dry_run=False, prefix='filter'):
                                    or folder.resolve() in Path(other).resolve().parents
                                    for other in rec.roots)):
                         raise ValueError('unsafe or overlapping output folder')
-                    before = snapshot(folder, ignored)
+                    before = snapshot(folder, ignored, suffixes)
                     inspected_files += len(before)
                     if str(folder) in tracked:
                         raise ValueError('recorded output remains; retry cleanup first')
@@ -216,7 +243,7 @@ def archive(rec, candidates, dry_run=False, prefix='filter'):
                     manifest.write(json.dumps({'event': 'planned', **record}) + '\n')
                     manifest.flush()
                     os.fsync(manifest.fileno())
-                    move(folder, target, before)
+                    move(folder, target, before, suffixes)
                     manifest.write(json.dumps({'event': 'archived', **record}) + '\n')
                     manifest.flush()
                     os.fsync(manifest.fileno())
